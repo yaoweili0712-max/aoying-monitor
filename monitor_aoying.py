@@ -254,6 +254,11 @@ def group_orders(raw_orders: List[Dict[str, Any]], time_window_ms: int = 60000) 
 
 # ==================== 3. 云端/本地 HTTP 探针服务 ====================
 class HealthCheckHandler(BaseHTTPRequestHandler):
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header("Content-type", "application/json; charset=utf-8")
+        self.end_headers()
+
     def do_GET(self):
         self.send_response(200)
         self.send_header("Content-type", "application/json; charset=utf-8")
@@ -487,12 +492,14 @@ class BinanceTradeMonitor:
 
         # 2. 首次启动初始化已成交历史
         logger.info("📥 正在拉取历史订单以初始化去重集合（pageSize=50）...")
+        initialized = False
         initial_orders = self.fetch_raw_orders(page_size=50)
         if initial_orders:
             logger.info(f"已成功拉取到 {len(initial_orders)} 条历史订单记录。")
             for o in initial_orders:
                 oid = get_raw_order_id(o)
                 self.seen_order_ids.add(oid)
+            initialized = True
 
             # 聚合历史订单并发送启动确认
             groups = group_orders(initial_orders)
@@ -510,6 +517,13 @@ class BinanceTradeMonitor:
                 time.sleep(POLL_INTERVAL)
                 orders = self.fetch_raw_orders(page_size=50)
                 if not orders:
+                    continue
+
+                if not initialized:
+                    for o in orders:
+                        self.seen_order_ids.add(get_raw_order_id(o))
+                    initialized = True
+                    logger.info(f"📥 延迟初始化完成：已静默收录 {len(orders)} 条历史订单，不重复推送老单。")
                     continue
 
                 # 检查是否有未处理过的新订单

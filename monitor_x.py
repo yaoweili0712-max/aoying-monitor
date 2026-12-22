@@ -44,7 +44,7 @@ if sys.platform == "win32":
 TWITTER_USER = "thankUcrypto"
 AUTHOR_NAME = "allincrypto 熬鹰资本"
 PUSHPLUS_TOKEN = "dba590e28e104e1db60f423dc0aa5ae9"
-POLL_INTERVAL = 15  # 轮询间隔（秒）
+POLL_INTERVAL = 45  # 轮询间隔（秒），45秒既能及时抓推又可防止云端共享IP被限流
 
 # 数据源列表（首选与备用）
 FEED_URLS = [
@@ -287,18 +287,20 @@ class TwitterMonitor:
         logger.info(f"   轮询频率: 每 {POLL_INTERVAL} 秒")
         logger.info("=" * 60)
 
-        # 1. 建立网络连接
-        if not self.detect_working_connection():
-            logger.error("无法建立推特连接，请检查网络设置。")
-            return
+        # 1. 建立网络连接（若被临时限流则等待后重试，不退出）
+        while not self.detect_working_connection():
+            logger.warning("⏳ 推特同步流暂不可用（可能被临时限流或未开代理），60 秒后自动重试...")
+            time.sleep(60)
 
         # 2. 首次启动初始化去重集合
         logger.info("📥 正在拉取博主历史推文以初始化去重集合...")
+        initialized = False
         initial_tweets = self.fetch_latest_tweets()
         if initial_tweets:
             logger.info(f"已成功拉取到 {len(initial_tweets)} 篇最新推文。")
             for t in initial_tweets:
                 self.seen_guids.add(t["guid"])
+            initialized = True
 
             # 取最新一条发送启动验证卡片到微信
             latest = initial_tweets[0]
@@ -314,6 +316,13 @@ class TwitterMonitor:
                 time.sleep(POLL_INTERVAL)
                 tweets = self.fetch_latest_tweets()
                 if not tweets:
+                    continue
+
+                if not initialized:
+                    for t in tweets:
+                        self.seen_guids.add(t["guid"])
+                    initialized = True
+                    logger.info(f"📥 延迟初始化完成：已静默收录 {len(tweets)} 篇历史推文。")
                     continue
 
                 # 筛选未推送过的新推文
